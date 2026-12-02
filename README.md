@@ -1,7 +1,9 @@
 # Autotrain
 
-A local [MCP](https://modelcontextprotocol.io) server that connects Claude to your Garmin Connect data through
-Garmin's **official, read-only Personal API**. It adds two deterministic engines for trail and ultra runners:
+An [MCP](https://modelcontextprotocol.io) server that connects Claude to your Garmin Connect data through Garmin's
+**official, read-only Personal API**. Run it on your computer for Claude Desktop/Code, or
+[deploy it](#use-it-from-claude-anywhere-phone-web-desktop) as a connector for Claude on your phone, the web and desktop.
+It adds two deterministic engines for trail and ultra runners:
 
 - **Weekly training menu**: running sessions (long run, back-to-back, uphill intervals, tempo, vert, easy) plus
   **functional strength** (climb / descend / light). Sized from your last 4 weeks of Garmin data, periodized toward
@@ -29,8 +31,8 @@ project_race Demo Ridge 50K 2027 (50 km, 2800 m D+, 78 km-effort) · likely 11:5
 
 Since October 2026, Garmin Connect lets anyone create a **Personal API key** for their own data (Connect web →
 Settings → Personal API). It is official and self-serve. It is also read-only and covers your own data only. The
-unofficial login libraries many Garmin tools relied on (garth and others) stopped working when Garmin changed its auth
-flow.
+unofficial username/password login that many Garmin tools relied on stopped working in 2026
+([why not use it?](#why-not-log-in-with-my-garmin-email-and-password)).
 
 The trade-off is that the API is **read-only**. Workouts cannot be pushed to the watch, because Garmin's Training API is
 limited to business partners. Autotrain gives you the plan; you enter key sessions on the watch yourself.
@@ -53,7 +55,9 @@ bun run src/cli.ts plan_week --demo        # try it on a synthetic account, no G
 
 ### 2. Write your profile
 
-Garmin knows your activities, HR zones and training days, but not your races. Put them in a local profile:
+Garmin knows your activities, HR zones and training days, but not your races. The easiest way is to tell Claude
+("my goal race is … on …, last year I ran … in 12:52"); it saves them with the `update_profile` tool. Or write the file
+yourself:
 
 ```sh
 mkdir -p ~/.autotrain
@@ -107,6 +111,7 @@ Then ask Claude things like *"plan my next week"*, *"plan the week of 12 January
 
 | Tool | What it returns |
 |---|---|
+| `update_profile` | Saves goal race, past races, training days, HR overrides, equipment. The only tool that writes, and only to your profile. |
 | `plan_week` | 7-day menu: every session with duration, HR range, vert, structure, strength exercises; target vs planned volume; baseline weeks; readiness; the rules that fired. Overrides: `weekStart`, `phase`, `downWeek`, `days`, `longRunDay`, `maxWeeklyHours`. |
 | `plan_season` | Week-by-week outline to race day (phase, down weeks, hours, long run, vert, sessions) and the CTL/ATL/TSB it leads to. |
 | `project_race` | Finish-time range with per-race scaling, fitness signals, weights, uncertainty sources, goal verdict, race-morning load. Optional ad-hoc `race`. |
@@ -117,7 +122,64 @@ Then ask Claude things like *"plan my next week"*, *"plan the week of 12 January
 | `garmin_wellness` | Daily HRV (status vs baseline), sleep, resting HR. |
 | `garmin_get` | Raw read-only GET of any Personal API data endpoint (stress, Body Battery, fitness age, …). |
 
-All tools are read-only. Each one is also a terminal command: `bun run src/cli.ts <tool> '{"json":"args"}' [--demo]`.
+All tools except `update_profile` are read-only, and nothing is ever written to Garmin. Each tool is also a terminal
+command: `bun run src/cli.ts <tool> '{"json":"args"}' [--demo]`.
+
+## Use it from Claude anywhere (phone, web, desktop)
+
+Deploy the server once and add it to Claude as a **custom connector**. It then works in every Claude app on your
+account. Any host that runs a Dockerfile and gives you an HTTPS URL works; two common ones are below.
+
+### 1. Make a server secret
+
+```sh
+openssl rand -hex 32        # this is AUTOTRAIN_ACCESS_TOKEN: only you should know it
+```
+
+### 2. Deploy
+
+The image runs `src/http.ts`, listens on `$PORT` (default 8787) and keeps your profile in `/data/profile.json`. Give it
+a persistent volume at `/data` so the profile survives redeploys.
+
+| Variable | Value |
+|---|---|
+| `AUTOTRAIN_ACCESS_TOKEN` | the secret from step 1 |
+| `GARMIN_PERSONAL_API_KEY` | your Garmin Personal API key |
+| `AUTOTRAIN_PUBLIC_URL` | the app's HTTPS URL, e.g. `https://autotrain-production.up.railway.app` |
+
+**Railway** (no CLI):
+1. New Project → Deploy from GitHub repo → this repo. The Dockerfile is detected.
+2. Add the variables.
+3. Add a volume mounted at `/data`.
+4. Settings → Networking → Generate Domain. Put that URL in `AUTOTRAIN_PUBLIC_URL`.
+
+**Fly.io**:
+1. `fly launch --no-deploy`
+2. `fly volumes create autotrain_data --size 1`, then add `[mounts]` with `source = "autotrain_data"` and
+   `destination = "/data"` to `fly.toml`.
+3. `fly secrets set AUTOTRAIN_ACCESS_TOKEN=… GARMIN_PERSONAL_API_KEY=… AUTOTRAIN_PUBLIC_URL=https://<app>.fly.dev`
+4. `fly deploy`
+
+Menu names on these platforms change over time; the requirements are what matters: HTTPS on port 443, the variables
+above, and a volume at `/data`. Opening `https://<your-host>/` shows the connector URL.
+
+### 3. Add the connector in Claude
+
+1. In Claude (web or desktop): **Customize → Connectors → + Add → Add custom connector**.
+2. Enter name `Autotrain` and URL `https://<your-host>/mcp`, then **Continue**. Claude detects the server's OAuth.
+3. Add it and **Connect**. A sign-in page from your server opens: paste your `AUTOTRAIN_ACCESS_TOKEN` and
+   **Allow access**.
+4. Claude keeps the login (1-hour access tokens, refreshed automatically) and the connector is available on your
+   account, including the mobile app.
+
+If your Claude account shows a **Request headers** section (a beta feature), you can skip OAuth instead: choose
+**No sign in** and add the header `authorization` with value `Bearer <AUTOTRAIN_ACCESS_TOKEN>`.
+
+**Claude Code**: `claude mcp add --transport http autotrain https://<your-host>/mcp --header "Authorization: Bearer <AUTOTRAIN_ACCESS_TOKEN>"`
+
+To revoke every Claude login, change `AUTOTRAIN_ACCESS_TOKEN` and redeploy; then reconnect the connector.
+
+To try the deployed setup without Garmin, set `AUTOTRAIN_DEMO=1` instead of the Garmin key.
 
 ## How the engines work
 
@@ -166,6 +228,15 @@ compares runs with different climbing.
 - The estimate is for **current fitness**. The race-morning CTL the plan leads to is reported next to it, not turned
   into minutes, because no model maps CTL to finish time on a mountain course reliably.
 
+## Why not log in with my Garmin email and password?
+
+That is how many Garmin tools used to work (garth, python-garminconnect, the Home Assistant integration). They replayed
+the Garmin Connect app's sign-in with your password. Since March 2026, Garmin's sign-in is behind Cloudflare bot
+protection, garth is deprecated, and automated logins fail or get the account temporarily blocked. Getting past that
+means disguising a script as a browser, which this project does not do. It would also mean storing your Garmin
+password on a server. The Personal API key is Garmin's supported replacement: one click in Connect, read-only, and
+revocable any time.
+
 ## Limitations
 
 - **Read-only.** No workout push to the watch (business-only Training API).
@@ -178,8 +249,12 @@ compares runs with different climbing.
 
 ## Privacy and security
 
-- Your key is read from the environment and held in memory as a redacted value. Access tokens (24 h) are kept in memory
-  only. Neither is logged or included in errors.
+- Your key is read from the environment and held in memory as a redacted value. Garmin access tokens (24 h) are kept
+  in memory only. Neither is logged or included in errors.
+- Deployed, the server requires `Authorization: Bearer` on `/mcp`: either your server secret or a Claude OAuth token.
+  - OAuth tokens are signed with a key derived from the secret, so rotating the secret revokes them all.
+  - Sign-in is PKCE-only and rate-limited.
+  - The sign-in page cannot be framed.
 - The only host contacted is `personal.connectapi.garmin.com` (`GARMIN_API_BASE_URL` can point to the `.cn` server).
   Tool results go to Claude, which is the point; nothing else leaves your machine.
 - Your profile lives outside the repo (`~/.autotrain/profile.json`), and `profile.json` is git-ignored in case you put
@@ -190,7 +265,11 @@ compares runs with different climbing.
 | Variable | Default | |
 |---|---|---|
 | `GARMIN_PERSONAL_API_KEY` | – | Required for live data |
-| `AUTOTRAIN_PROFILE` | `~/.autotrain/profile.json` | Profile path |
+| `AUTOTRAIN_ACCESS_TOKEN` | – | Remote server only: bearer token and sign-in secret (≥ 32 chars) |
+| `AUTOTRAIN_PUBLIC_URL` | derived from proxy headers | Remote server only: `https://your-host` |
+| `PORT` | `8787` | Remote server only |
+| `AUTOTRAIN_PROFILE` | `~/.autotrain/profile.json` (`/data/profile.json` in Docker) | Profile path |
+| `AUTOTRAIN_PROFILE_JSON` | – | Initial profile until `update_profile` writes the file |
 | `AUTOTRAIN_DEMO` | – | `1` = synthetic account, no key needed |
 | `GARMIN_API_BASE_URL` | `https://personal.connectapi.garmin.com` | |
 | `GARMIN_MIN_REQUEST_INTERVAL_MS` | `250` | Spacing between Garmin requests |
@@ -199,9 +278,10 @@ compares runs with different climbing.
 ## Development
 
 ```sh
-bun test              # 100+ tests: engines, Garmin client (auth/retry/decode), pagination, tools, MCP protocol
+bun test              # 120+ tests: engines, Garmin client, pagination, tools, MCP protocol, HTTP + OAuth
 bun run typecheck
 bun run src/cli.ts list
+AUTOTRAIN_DEMO=1 AUTOTRAIN_ACCESS_TOKEN=$(openssl rand -hex 32) bun run serve   # remote server locally
 ```
 
 Stack: TypeScript, [Effect](https://effect.website) 3, Bun, `@modelcontextprotocol/sdk`. The design (call graph,

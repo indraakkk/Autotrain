@@ -1,7 +1,7 @@
 {
   "name": "autotrain",
   "version": "0.1.0",
-  "description": "Local MCP server connecting Claude to Garmin's official Personal API, with deterministic training-menu and race-projection engines for trail/ultra runners.",
+  "description": "MCP server connecting Claude to Garmin's official Personal API (local stdio or remote HTTP connector), with deterministic training-menu and race-projection engines for trail/ultra runners.",
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "bun run src/main.ts",
+    "serve": "bun run src/http.ts",
     "demo": "AUTOTRAIN_DEMO=1 bun run src/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",

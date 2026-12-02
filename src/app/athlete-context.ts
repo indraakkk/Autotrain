@@ -22,6 +22,7 @@ export interface AthleteSnapshot {
   readonly today: IsoDate
   readonly profilePath: string
   readonly profileFound: boolean
+  readonly profileSource: "file" | "env" | "none" | "built-in"
   readonly warnings: ReadonlyArray<string>
 }
 
@@ -42,7 +43,8 @@ export class AthleteContext extends Context.Tag("autotrain/AthleteContext")<
         const loaded = yield* profiles.load
         if (!loaded.found) {
           warnings.push(
-            `No profile at ${loaded.path}: no goal race or past races. Copy profile.example.json there to enable periodization and projections.`
+            `No athlete profile yet (${loaded.path}): no goal race or past races. Set them with update_profile ` +
+              "(or copy profile.example.json there) to enable periodization and projections."
           )
         }
         const zones: ReadonlyArray<GarminZoneConfig> = yield* data.hrZones.pipe(
@@ -64,6 +66,7 @@ export class AthleteContext extends Context.Tag("autotrain/AthleteContext")<
           today: asOf ?? localDate(now, athlete.timeZone),
           profilePath: loaded.path,
           profileFound: loaded.found,
+          profileSource: loaded.source,
           warnings
         }
       })

@@ -24,9 +24,11 @@ export const SERVER_INSTRUCTIONS = [
     "project_race projects a finish-time range. Their numbers come from fixed rules and the athlete's data: present them as " +
     "returned, explain them using the `rationale`, `assumptions` and `basis` fields, and never invent or adjust numbers.",
   "If something looks wrong, call athlete_profile to see the HR zones, training days, goal and past races in use and where " +
-    "each came from. Races and goals live in the athlete's local profile.json; Garmin cannot know them.",
+    "each came from. Races and goals live in the athlete's profile, which Garmin cannot know: when the athlete states a " +
+    "goal race or a past result, save it with update_profile (read athlete_profile first; pastRaces is replaced whole).",
   "garmin_activities, garmin_wellness and training_load show the underlying data. garmin_get reads any other Personal API endpoint raw.",
-  "Nothing can be written to Garmin: the Personal API is read-only, so workouts cannot be pushed to the watch."
+  "Nothing can be written to Garmin: the Personal API is read-only, so workouts cannot be pushed to the watch. " +
+    "update_profile is the only tool that writes, and only to the athlete's own profile."
 ].join("\n")
 
 const textResult = (text: string, isError = false): CallToolResult => ({
@@ -53,10 +55,10 @@ export const listTools = (tools: ReadonlyArray<Tool>): Array<McpTool> =>
     inputSchema: t.inputSchema as McpTool["inputSchema"],
     annotations: {
       title: t.title,
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: t.openWorld
+      readOnlyHint: t.annotations.readOnly,
+      destructiveHint: t.annotations.destructive,
+      idempotentHint: t.annotations.idempotent,
+      openWorldHint: t.annotations.openWorld
     }
   }))
 

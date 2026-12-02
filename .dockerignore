@@ -1,0 +1,9 @@
+node_modules
+.git
+.github
+test
+docs
+*.md
+profile.json
+.env
+.env.*

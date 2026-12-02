@@ -22,12 +22,23 @@ afterAll(async () => {
 const text = (r: any) => (r.content as Array<{ type: string; text: string }>)[0]!.text
 
 describe("MCP protocol", () => {
-  test("advertises nine read-only tools and usage instructions", async () => {
+  test("advertises ten tools; only update_profile writes (to the profile, never Garmin)", async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name).sort()).toEqual(
-      ["athlete_profile", "garmin_activities", "garmin_activity", "garmin_get", "garmin_wellness", "plan_season", "plan_week", "project_race", "training_load"]
-    )
-    expect(tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint === false)).toBe(true)
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "athlete_profile",
+      "garmin_activities",
+      "garmin_activity",
+      "garmin_get",
+      "garmin_wellness",
+      "plan_season",
+      "plan_week",
+      "project_race",
+      "training_load",
+      "update_profile"
+    ])
+    const writers = tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name)
+    expect(writers).toEqual(["update_profile"])
+    expect(tools.find((t) => t.name === "update_profile")!.annotations?.openWorldHint).toBe(false)
     expect(client.getInstructions()).toContain("deterministic")
   })
 

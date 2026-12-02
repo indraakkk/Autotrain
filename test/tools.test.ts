@@ -20,7 +20,7 @@ const callError = async (name: string, args: Record<string, unknown>) => {
 
 describe("tools (demo account)", () => {
   test("every tool has a JSON object schema and a description", () => {
-    expect(TOOLS.length).toBe(9)
+    expect(TOOLS.length).toBe(10)
     for (const t of TOOLS) {
       expect(t.inputSchema["type"]).toBe("object")
       expect(t.description.length).toBeGreaterThan(40)
@@ -102,6 +102,28 @@ describe("tools (demo account)", () => {
   test("validation messages name the field and the rule, without union noise", async () => {
     const e = await callError("plan_week", { weekStart: "2026-02-30" })
     expect(e.detail).toBe("weekStart: expected a calendar date YYYY-MM-DD between 1990 and 2100")
+  })
+
+  test("update_profile replaces top-level fields, removes with null, validates the merged result", async () => {
+    const own = ManagedRuntime.make(demoLayer(today))
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const exit = await own.runPromiseExit(tool(name).call(args))
+      return exit
+    }
+    const goal = { name: "New Goal 70K", date: "2027-09-04", distanceKm: 70, elevationGainM: 4200, goalTime: "15:30" }
+    const saved = await run("update_profile", { goalRace: goal })
+    expect(Exit.isSuccess(saved)).toBe(true)
+    const profile = await own.runPromise(tool("athlete_profile").call({ asOf: today })) as any
+    expect(profile.goalRace.name).toBe("New Goal 70K")
+    expect(profile.goalRace.goalTime).toBe("15:30")
+    expect(profile.pastRaces.length).toBe(2) // untouched
+    const removed = await run("update_profile", { goalRace: null })
+    expect(Exit.isSuccess(removed)).toBe(true)
+    const after = await own.runPromise(tool("athlete_profile").call({ asOf: today })) as any
+    expect(after.goalRace).toBeUndefined()
+    const bad = await run("update_profile", { pastRaces: [{ name: "x", date: "2026-01-01", distanceKm: 10, elevationGainM: 0, finishTime: "0:00" }] })
+    expect(Exit.isFailure(bad) && bad.cause._tag === "Fail" && (bad.cause.error as any)._tag).toBe("InvalidToolInput")
+    await own.dispose()
   })
 
   test("invalid arguments are typed errors", async () => {

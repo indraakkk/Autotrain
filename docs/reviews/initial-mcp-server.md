@@ -121,3 +121,59 @@ remaining check; if a shape differs, the decode error names the endpoint and `ga
 ## Fix plan
 All items above are applied, with tests. The remaining step is a first run against a real Personal API key (see
 README → Quick start).
+
+
+---
+
+# Addendum — remote HTTP mode, OAuth and update_profile
+Verdict: Ship   |   Blockers: 0 open
+
+Scope:
+- `src/http.ts` and `src/http/server.ts`
+- `src/http/oauth.ts`
+- `ProfileStore.save`
+- the `update_profile` tool
+- the `Dockerfile`
+
+Verified with 125 tests, and live against the built Docker image: health, 401 challenge, static bearer, the full OAuth
+flow (discovery → DCR → sign-in → PKCE → token → MCP → refresh), and profile writes to the volume.
+
+## Findings (all fixed, with tests)
+- [I][Major] `src/http/oauth.ts`: open client registration accepted any https redirect URI. An attacker could register
+  their own client and phish the owner into approving it on the real sign-in page. **Fixed:** redirect hosts are
+  limited to claude.ai, claude.com, anthropic.com (and their subdomains) and loopback, plus
+  `AUTOTRAIN_ALLOWED_REDIRECT_HOSTS`. The sign-in page names the return host.
+- [I][Minor] `src/http/server.ts`: the sign-in rate limit keyed on the *first* `X-Forwarded-For` entry, which the client
+  controls. **Fixed:** it keys on the proxy-appended last hop, with a global ceiling (30 / 15 min) on top.
+- [D][Minor] `/register` read the request body without a size limit. **Fixed:** 64 KB limit (413). OAuth forms are
+  limited to 64 KB, and `/mcp` bodies to 1 MB (transport `maxRequestBodySize`).
+- [V][Minor] `GET /mcp` opened an SSE stream that closed at once because the server is stateless, which invites client
+  reconnect loops. **Fixed:** an explicit 405 (`Allow: POST`).
+
+## Checks that held
+- Secrets:
+  - The static token and the owner secret are compared in constant time.
+  - Logs carry method, path, status and timing only; the token appears 0 times in server logs.
+  - `?code=` never reaches logs because only the pathname is logged.
+- The HTML page escapes every interpolation and sets CSP `default-src 'none'`, `frame-ancestors 'none'`,
+  `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+- OAuth:
+  - PKCE S256 only.
+  - Codes live 5 minutes and are single-use.
+  - Access tokens live 1 hour and are bound to `<issuer>/mcp`.
+  - Refresh tokens rotate, and reuse is rejected.
+  - Tampered client ids are shown to the user and never redirected.
+- `update_profile` validates the merged profile before writing. Writes are atomic (temp file + rename) with mode 0600.
+
+## Decision log
+- Single secret for the bearer token, the sign-in secret and OAuth signing: why: one thing to set and rotate; trade-off:
+  rotation logs out everything (intended); at scale: per-client revocation with a token store.
+- Stateless signed artifacts: why: survive redeploys on platforms without a database; trade-off: no individual
+  revocation, and single-use is tracked in memory (a restart forgets used codes, but those expire within 5 minutes);
+  at scale: a database-backed token store.
+- Container runs as the image's default user: why: platform volumes mount root-owned, so a non-root user cannot write
+  the profile; trade-off: less defense in depth inside the container; at scale: an init step that chowns `/data`,
+  then drops privileges.
+- No Garmin username/password (SSO) login: why: since March 2026 it requires evading Cloudflare bot protection and
+  storing the password; trade-off: no workout push (Personal API is read-only); at scale: Garmin's official partner
+  APIs with OAuth.

@@ -4,6 +4,7 @@
  *   GarminConfig ─┐
  *   HttpClient ───┴─▶ GarminClient ─▶ TrainingData ─┐
  *                                    ProfileStore ──┴─▶ AthleteContext
+ *                                         └──────────────▶ (update_profile)
  *
  * Live and demo differ only at the leaves (HttpClient, GarminConfig, ProfileStore): demo swaps
  * in the fake Personal API and a built-in profile; everything above runs the production code.
@@ -30,8 +31,10 @@ const appLayer = <E1, E2>(leaves: {
 }) => {
   const garmin = GarminClient.layer.pipe(Layer.provide(Layer.orDie(leaves.config)), Layer.provide(leaves.http))
   const trainingData = TrainingData.layer.pipe(Layer.provide(garmin))
-  const athlete = AthleteContext.layer.pipe(Layer.provide(trainingData), Layer.provide(Layer.orDie(leaves.profile)))
-  return Layer.mergeAll(garmin, trainingData, athlete)
+  // One profile layer value, used twice: built once, so reads and update_profile share the same store.
+  const profile = Layer.orDie(leaves.profile)
+  const athlete = AthleteContext.layer.pipe(Layer.provide(trainingData), Layer.provide(profile))
+  return Layer.mergeAll(garmin, trainingData, athlete, profile)
 }
 
 /** Production: real Garmin Personal API, profile file from AUTOTRAIN_PROFILE. */

@@ -7,7 +7,7 @@
  */
 import { Effect, Either, JSONSchema, Schema } from "effect"
 import { type Activity, activityKmEffort, isOnFeet, isRunning } from "../domain/activity.ts"
-import { RaceSpec, TrainingDays } from "../domain/athlete.ts"
+import { ProfileFile, ProfilePatch, RaceSpec, TrainingDays } from "../domain/athlete.ts"
 import {
   addDays,
   diffDays,
@@ -26,16 +26,27 @@ import { planSeason, type SeasonPlan } from "../engines/season.ts"
 import { GarminClient } from "../garmin/client.ts"
 import { TrainingData } from "../garmin/training-data.ts"
 import { AthleteContext } from "./athlete-context.ts"
+import { encodeProfile, ProfileStore } from "./profile.ts"
 
-export type ToolDeps = TrainingData | AthleteContext | GarminClient
+export type ToolDeps = TrainingData | AthleteContext | GarminClient | ProfileStore
+
+/** MCP tool annotations (hints for the client). */
+export interface ToolAnnotations {
+  readonly readOnly: boolean
+  readonly destructive: boolean
+  readonly idempotent: boolean
+  /** True when the tool calls Garmin. */
+  readonly openWorld: boolean
+}
+
+const READ_GARMIN: ToolAnnotations = { readOnly: true, destructive: false, idempotent: true, openWorld: true }
 
 export interface Tool {
   readonly name: string
   readonly title: string
   readonly description: string
   readonly inputSchema: Record<string, unknown>
-  /** True when the tool calls Garmin. */
-  readonly openWorld: boolean
+  readonly annotations: ToolAnnotations
   readonly call: (args: unknown) => Effect.Effect<unknown, AppError, ToolDeps>
 }
 
@@ -50,14 +61,14 @@ const defineTool = <A, I>(spec: {
   readonly title: string
   readonly description: string
   readonly input: Schema.Schema<A, I>
-  readonly openWorld?: boolean
+  readonly annotations?: ToolAnnotations
   readonly run: (input: A) => Effect.Effect<unknown, AppError, ToolDeps>
 }): Tool => ({
   name: spec.name,
   title: spec.title,
   description: spec.description,
   inputSchema: toolJsonSchema(spec.input),
-  openWorld: spec.openWorld ?? true,
+  annotations: spec.annotations ?? READ_GARMIN,
   call: (args) =>
     Schema.decodeUnknown(spec.input)(args ?? {}).pipe(
       Effect.mapError((e) => new InvalidToolInput({ tool: spec.name, detail: formatParseError(e) })),
@@ -141,7 +152,7 @@ const athleteProfile = defineTool({
       const a = s.athlete
       return {
         today: s.today,
-        profile: { path: s.profilePath, found: s.profileFound },
+        profile: { path: s.profilePath, found: s.profileFound, source: s.profileSource },
         goalRace: a.goalRace && {
           ...a.goalRace,
           effortKm: round(a.goalRace.distanceKm + a.goalRace.elevationGainM / 100),
@@ -565,8 +576,42 @@ const garminGet = defineTool({
     })
 })
 
+const updateProfile = defineTool({
+  name: "update_profile",
+  title: "Update athlete profile",
+  description:
+    "Save the athlete's goal race, past race results, training days, HR overrides, strength equipment or time zone " +
+    "(Garmin cannot know races or goals). Each top-level field given replaces the stored one; null removes it. " +
+    "pastRaces is replaced as a whole list, so include the races to keep (call athlete_profile first). " +
+    "Dates are YYYY-MM-DD, times h:mm. Writes only to the athlete's own profile, never to Garmin.",
+  input: ProfilePatch,
+  annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
+  run: (patch) =>
+    Effect.gen(function*() {
+      const store = yield* ProfileStore
+      const current = yield* store.load
+      const encodedPatch = Schema.encodeSync(ProfilePatch)(patch) as Record<string, unknown>
+      const merged: Record<string, unknown> = { ...encodeProfile(current.profile) }
+      for (const [key, value] of Object.entries(encodedPatch)) {
+        if (value === null) delete merged[key]
+        else if (value !== undefined) merged[key] = value
+      }
+      const profile = yield* Schema.decodeUnknown(ProfileFile)(merged).pipe(
+        Effect.mapError((e) => new InvalidToolInput({ tool: "update_profile", detail: formatParseError(e) }))
+      )
+      const saved = yield* store.save(profile)
+      return {
+        saved: true,
+        path: saved.path,
+        changed: Object.keys(encodedPatch),
+        profile: encodeProfile(saved.profile)
+      }
+    })
+})
+
 export const TOOLS: ReadonlyArray<Tool> = [
   athleteProfile,
+  updateProfile,
   planWeek,
   planSeasonTool,
   projectRaceTool,

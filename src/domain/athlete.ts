@@ -46,38 +46,56 @@ export type PastRace = typeof PastRace.Type
 export const Equipment = Schema.Literal("bodyweight", "dumbbells", "gym")
 export type Equipment = typeof Equipment.Type
 
+export const PastRaces = Schema.Array(PastRace).pipe(Schema.maxItems(50))
+
+export const AvailabilitySettings = Schema.Struct({
+  days: Schema.optional(TrainingDays),
+  longRunDay: Schema.optional(Weekday),
+  maxWeeklyHours: Schema.optional(WeeklyHours)
+})
+
+export const HeartRateSettings = Schema.Struct({
+  max: Schema.optional(Bpm),
+  rest: Schema.optional(Bpm),
+  lactateThreshold: Schema.optional(Bpm)
+}).pipe(
+  Schema.filter((h) => {
+    const ordered = (lo: number | undefined, hi: number | undefined) => lo === undefined || hi === undefined || lo < hi
+    return ordered(h.rest, h.max) && ordered(h.rest, h.lactateThreshold) && ordered(h.lactateThreshold, h.max)
+  }, { message: () => "heart rates must satisfy rest < lactateThreshold < max" })
+)
+
+export const StrengthSettings = Schema.Struct({
+  equipment: Schema.optional(Equipment),
+  sessionsPerWeek: Schema.optional(Schema.Number.pipe(Schema.int(), Schema.between(0, 3)))
+})
+
+export const TimeZoneName = Schema.String.pipe(Schema.minLength(1), Schema.maxLength(64))
+
 /** Shape of ~/.autotrain/profile.json. Every field is optional. */
 export const ProfileFile = Schema.Struct({
   goalRace: Schema.optional(RaceSpec),
-  pastRaces: Schema.optionalWith(Schema.Array(PastRace).pipe(Schema.maxItems(50)), { default: () => [] }),
-  availability: Schema.optional(
-    Schema.Struct({
-      days: Schema.optional(TrainingDays),
-      longRunDay: Schema.optional(Weekday),
-      maxWeeklyHours: Schema.optional(WeeklyHours)
-    })
-  ),
-  heartRate: Schema.optional(
-    Schema.Struct({
-      max: Schema.optional(Bpm),
-      rest: Schema.optional(Bpm),
-      lactateThreshold: Schema.optional(Bpm)
-    }).pipe(
-      Schema.filter((h) => {
-        const ordered = (lo: number | undefined, hi: number | undefined) => lo === undefined || hi === undefined || lo < hi
-        return ordered(h.rest, h.max) && ordered(h.rest, h.lactateThreshold) && ordered(h.lactateThreshold, h.max)
-      }, { message: () => "heart rates must satisfy rest < lactateThreshold < max" })
-    )
-  ),
-  strength: Schema.optional(
-    Schema.Struct({
-      equipment: Schema.optional(Equipment),
-      sessionsPerWeek: Schema.optional(Schema.Number.pipe(Schema.int(), Schema.between(0, 3)))
-    })
-  ),
-  timeZone: Schema.optional(Schema.String),
+  pastRaces: Schema.optionalWith(PastRaces, { default: () => [] }),
+  availability: Schema.optional(AvailabilitySettings),
+  heartRate: Schema.optional(HeartRateSettings),
+  strength: Schema.optional(StrengthSettings),
+  timeZone: Schema.optional(TimeZoneName),
   /** Weekly hours to start from when Garmin has no recent history. */
   startingWeeklyHours: Schema.optional(WeeklyHours)
+})
+
+/**
+ * Partial update of the profile: each top-level field present replaces the stored one,
+ * `null` removes it. Lists (pastRaces) are replaced whole.
+ */
+export const ProfilePatch = Schema.Struct({
+  goalRace: Schema.optional(Schema.NullOr(RaceSpec)),
+  pastRaces: Schema.optional(PastRaces),
+  availability: Schema.optional(Schema.NullOr(AvailabilitySettings)),
+  heartRate: Schema.optional(Schema.NullOr(HeartRateSettings)),
+  strength: Schema.optional(Schema.NullOr(StrengthSettings)),
+  timeZone: Schema.optional(Schema.NullOr(TimeZoneName)),
+  startingWeeklyHours: Schema.optional(Schema.NullOr(WeeklyHours))
 })
 export type ProfileFile = typeof ProfileFile.Type
 
