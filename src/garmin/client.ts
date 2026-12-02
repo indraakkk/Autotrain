@@ -17,6 +17,7 @@
  * The key and token live only in memory as `Redacted` values and are never logged or echoed.
  */
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "@effect/platform"
+import { Buffer } from "node:buffer"
 import {
   Cache,
   Clock,
@@ -103,6 +104,17 @@ export const isGarminBaseUrl = (raw: string): boolean => {
   }
 }
 
+/**
+ * Optional: a token cache that outlives one GarminClient. Without it each client keeps its own.
+ * Holds plain data only (no I/O objects), so it is safe to share across requests.
+ */
+export class GarminTokenCache extends Context.Tag("autotrain/GarminTokenCache")<
+  GarminTokenCache,
+  Ref.Ref<Option.Option<CachedToken>>
+>() {
+  static readonly make = (): Ref.Ref<Option.Option<CachedToken>> => Effect.runSync(Ref.make(Option.none<CachedToken>()))
+}
+
 export class GarminClient extends Context.Tag("autotrain/GarminClient")<
   GarminClient,
   {
@@ -129,7 +141,7 @@ export class GarminClient extends Context.Tag("autotrain/GarminClient")<
 
 type Body = { readonly _tag: "Json"; readonly value: unknown } | { readonly _tag: "Empty" }
 
-interface CachedToken {
+export interface CachedToken {
   readonly token: Redacted.Redacted<string>
   readonly refreshAtMs: number
 }
@@ -209,7 +221,9 @@ const makeLive = (config: Context.Tag.Service<GarminConfig>, http: HttpClient.Ht
     const gate = yield* Effect.makeSemaphore(1)
     const tokenLock = yield* Effect.makeSemaphore(1)
     const lastRequestAt = yield* Ref.make(0)
-    const tokenRef = yield* Ref.make(Option.none<CachedToken>())
+    // A GarminTokenCache in context lets clients built per request (Cloudflare Workers) share one token.
+    const sharedToken = yield* Effect.serviceOption(GarminTokenCache)
+    const tokenRef = Option.isSome(sharedToken) ? sharedToken.value : yield* Ref.make(Option.none<CachedToken>())
 
     /** One request in flight at a time, at least `minRequestIntervalMs` apart. */
     const spaced = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>

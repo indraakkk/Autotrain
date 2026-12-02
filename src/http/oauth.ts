@@ -11,6 +11,7 @@
  * survive restarts; the signing key is derived from AUTOTRAIN_ACCESS_TOKEN, so rotating that secret
  * revokes everything. In memory: used code/refresh ids (single use) and the sign-in rate limiter.
  */
+import { Buffer } from "node:buffer"
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 
 export interface OAuthOptions {

@@ -128,7 +128,8 @@ command: `bun run src/cli.ts <tool> '{"json":"args"}' [--demo]`.
 ## Use it from Claude anywhere (phone, web, desktop)
 
 Deploy the server once and add it to Claude as a **custom connector**. It then works in every Claude app on your
-account. Any host that runs a Dockerfile and gives you an HTTPS URL works; two common ones are below.
+account. It runs on [Cloudflare Workers](#cloudflare-workers), or on any host that runs a Dockerfile and gives you an
+HTTPS URL ([Railway, Fly.io](#2-deploy)).
 
 ### 1. Make a server secret
 
@@ -162,6 +163,30 @@ a persistent volume at `/data` so the profile survives redeploys.
 
 Menu names on these platforms change over time; the requirements are what matters: HTTPS on port 443, the variables
 above, and a volume at `/data`. Opening `https://<your-host>/` shows the connector URL.
+
+### Cloudflare Workers
+
+Same server, same tools, no container. The profile is kept in Workers KV, which Wrangler creates on the first deploy.
+
+**Plan.** The Workers **Paid** plan ($5/month) is recommended. The Free plan allows 10 ms of CPU per request, and
+`plan_week` / `project_race` need roughly 10–20 ms to parse and analyze a few months of Garmin activities. On Free
+they can fail with "Exceeded CPU limit", while lighter tools work. Time spent waiting on Garmin does not count.
+
+```sh
+bun install
+bunx wrangler login
+bunx wrangler deploy                                  # prints https://autotrain.<your-subdomain>.workers.dev
+bunx wrangler secret put AUTOTRAIN_ACCESS_TOKEN       # paste the secret from step 1
+bunx wrangler secret put GARMIN_PERSONAL_API_KEY
+```
+
+- Until the secret is set, the Worker answers with a message telling you to set it.
+- No `AUTOTRAIN_PUBLIC_URL` is needed: the Worker's URL is used as the issuer. Add a custom domain in the Cloudflare
+  dashboard if you want one.
+- Logs: `bunx wrangler tail`.
+- To try it locally first: `cp .dev.vars.example .dev.vars`, put a secret in it, then `bun run cf:dev`.
+
+The connector URL is `https://autotrain.<your-subdomain>.workers.dev/mcp`; continue with step 3.
 
 ### 3. Add the connector in Claude
 

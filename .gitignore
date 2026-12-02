@@ -7,3 +7,6 @@ coverage/
 # Never commit personal training data or keys
 profile.json
 !profile.example.json
+# Cloudflare
+.wrangler/
+.dev.vars

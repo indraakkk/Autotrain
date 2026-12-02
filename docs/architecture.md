@@ -91,6 +91,15 @@ Claude (cloud) ──HTTPS──▶ Bun.serve ── /mcp ──▶ bearer check
     otherwise allows phishing the owner into approving a foreign client.
 - **Profile.** In a container, the file lives at `/data/profile.json` on a volume. `update_profile` writes it
   atomically with mode 0600.
+- **Cloudflare Workers** (`src/worker.ts`, `wrangler.jsonc`). The same handler and tools run there with three
+  differences:
+  1. *Per-request runtime.* Workers forbid one request from waiting on I/O another request started, so the Effect
+     runtime is built and disposed per request. Only plain data outlives it: the Garmin access token
+     (`GarminTokenCache`) and the OAuth single-use and rate-limit maps, per isolate.
+  2. *KV profile.* `ProfileStore.kv`, seeded by `AUTOTRAIN_PROFILE_JSON`.
+  3. *Config from bindings.* Bindings are fed to Effect's `ConfigProvider`.
+  - Node APIs (`node:crypto`, `Buffer`) come from `nodejs_compat`.
+  - Measured CPU per heavy call is ~10–20 ms, so the Paid plan is recommended.
 
 ## Logging
 

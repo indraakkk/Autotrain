@@ -8,8 +8,10 @@
  *   POST /register · GET/POST /authorize · POST /token  OAuth (see oauth.ts)
  *   POST /mcp                                   MCP, requires Authorization: Bearer <access token | AUTOTRAIN_ACCESS_TOKEN>
  *
- * Each /mcp request gets a fresh MCP Server + transport on the shared runtime (one Garmin token cache,
- * request gate and response cache per process), so no session state lives in memory.
+ * Each /mcp request gets a fresh MCP Server + transport, so no session state lives in memory. The Effect
+ * runtime is either shared by all requests (Bun/Docker: one Garmin token cache, request gate and response
+ * cache per process) or created per request (Cloudflare Workers, where one request may not wait on another
+ * request's I/O); see `useRuntime`.
  */
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import type { ManagedRuntime } from "effect"
@@ -17,8 +19,15 @@ import type { ToolDeps } from "../app/tools.ts"
 import { createMcpServer } from "../mcp/server.ts"
 import { makeOAuth, makeRateLimiter, safeEqual } from "./oauth.ts"
 
-export interface HttpOptions {
-  readonly runtime: ManagedRuntime.ManagedRuntime<ToolDeps, never>
+export type AppRuntime = ManagedRuntime.ManagedRuntime<ToolDeps, never>
+
+/** Runs `f` on a runtime and cleans up afterwards (per-request runtimes are disposed once `f` settles). */
+export type UseRuntime = <A>(f: (runtime: AppRuntime) => Promise<A>) => Promise<A>
+
+/** One runtime for every request (a long-running process). */
+export type RuntimeSource = { readonly runtime: AppRuntime } | { readonly useRuntime: UseRuntime }
+
+export type HttpOptions = RuntimeSource & {
   /** Static bearer token and the owner's sign-in secret. At least 32 characters. */
   readonly accessToken: string
   /** Public base URL (https://host). Derived from forwarded headers when absent. */
@@ -112,6 +121,7 @@ export const makeHttpHandler = (options: HttpOptions) => {
   const allowSignInFrom = makeRateLimiter(10, 15 * 60_000, options.now)
   const allowAnySignIn = makeRateLimiter(30, 15 * 60_000, options.now)
   const log = options.log ?? (() => undefined)
+  const useRuntime: UseRuntime = "useRuntime" in options ? options.useRuntime : (f) => f(options.runtime)
 
   const signInPage = (
     a: { clientName: string; redirectUri: string; params: URLSearchParams },
@@ -222,18 +232,20 @@ export const makeHttpHandler = (options: HttpOptions) => {
         if (req.method !== "POST") {
           return json({ error: "method_not_allowed", error_description: "use POST" }, 405, { allow: "POST" })
         }
-        const server = createMcpServer(options.runtime)
-        // No sessionIdGenerator: stateless mode.
-        const transport = new WebStandardStreamableHTTPServerTransport({
-          enableJsonResponse: true,
-          maxRequestBodySize: MAX_BODY_BYTES
+        return useRuntime(async (runtime) => {
+          const server = createMcpServer(runtime)
+          // No sessionIdGenerator: stateless mode. JSON responses are complete when handleRequest returns.
+          const transport = new WebStandardStreamableHTTPServerTransport({
+            enableJsonResponse: true,
+            maxRequestBodySize: MAX_BODY_BYTES
+          })
+          await server.connect(transport)
+          try {
+            return await transport.handleRequest(req)
+          } finally {
+            await server.close()
+          }
         })
-        await server.connect(transport)
-        try {
-          return await transport.handleRequest(req)
-        } finally {
-          void server.close()
-        }
       }
       default:
         return json({ error: "not_found" }, 404)

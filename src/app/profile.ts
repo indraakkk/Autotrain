@@ -19,10 +19,17 @@ export interface LoadedProfile {
   readonly profile: ProfileFile
   readonly path: string
   readonly found: boolean
-  readonly source: "file" | "env" | "none" | "built-in"
+  readonly source: "file" | "env" | "kv" | "none" | "built-in"
 }
 
-export const DEFAULT_PROFILE_PATH = join(homedir(), ".autotrain", "profile.json")
+/** Computed on use, not at import: runtimes without a home directory (Workers) never call it. */
+export const defaultProfilePath = () => join(homedir(), ".autotrain", "profile.json")
+
+/** The subset of a Cloudflare KV namespace this store uses. */
+export interface KvLike {
+  get(key: string): Promise<string | null>
+  put(key: string, value: string): Promise<void>
+}
 
 const decodeProfile = (path: string, raw: unknown) =>
   Schema.decodeUnknown(ProfileFile)(raw).pipe(
@@ -49,7 +56,9 @@ export class ProfileStore extends Context.Tag("autotrain/ProfileStore")<
   static readonly layer = Layer.effect(
     ProfileStore,
     Effect.gen(function*() {
-      const path = yield* Config.string("AUTOTRAIN_PROFILE").pipe(Config.withDefault(DEFAULT_PROFILE_PATH))
+      const path = yield* Config.option(Config.string("AUTOTRAIN_PROFILE")).pipe(
+        Effect.map(Option.getOrElse(defaultProfilePath))
+      )
       const seed = yield* Config.option(Config.string("AUTOTRAIN_PROFILE_JSON"))
 
       const load = Effect.gen(function*() {
@@ -87,6 +96,42 @@ export class ProfileStore extends Context.Tag("autotrain/ProfileStore")<
       return { load, save }
     })
   )
+
+  /**
+   * Cloudflare KV under one key. Until the first save, `seed` (JSON form, e.g. AUTOTRAIN_PROFILE_JSON or the
+   * demo profile) is used. Without a namespace bound, reads fall back to the seed and saves fail with a fix.
+   */
+  static readonly kv = (kv: KvLike | undefined, seed: unknown = undefined, key = "profile") => {
+    const where = `KV:${key}`
+    const seeded = (): Effect.Effect<LoadedProfile, ProfileError> =>
+      seed === undefined
+        ? Effect.succeed({ profile: emptyProfile, path: where, found: false, source: "none" })
+        : Effect.map(decodeProfile("profile seed", seed), (profile) => ({ profile, path: where, found: true, source: "env" }))
+    return Layer.succeed(ProfileStore, {
+      load: kv === undefined
+        ? seeded()
+        : Effect.tryPromise({
+          try: () => kv.get(key),
+          catch: (e) => new ProfileError({ path: where, detail: `cannot read KV: ${(e as Error).message}` })
+        }).pipe(
+          Effect.flatMap((text) =>
+            text === null
+              ? seeded()
+              : Effect.flatMap(parseJson(where, text), (raw) =>
+                Effect.map(decodeProfile(where, raw), (profile): LoadedProfile => ({ profile, path: where, found: true, source: "kv" })))
+          )
+        ),
+      save: (profile: ProfileFile) =>
+        kv === undefined
+          ? Effect.fail(
+            new ProfileError({ path: where, detail: "no KV namespace bound: add the AUTOTRAIN_KV binding in wrangler.jsonc" })
+          )
+          : Effect.tryPromise({
+            try: () => kv.put(key, JSON.stringify(encodeProfile(profile))),
+            catch: (e) => new ProfileError({ path: where, detail: `cannot write KV: ${(e as Error).message}` })
+          }).pipe(Effect.as({ profile, path: where, found: true, source: "kv" } satisfies LoadedProfile))
+    })
+  }
 
   /** An in-memory profile (demo mode, tests). `raw` is in the JSON form of profile.json. */
   static readonly fixed = (raw: unknown, path = "(built-in demo profile)") =>

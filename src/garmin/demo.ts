@@ -59,7 +59,20 @@ interface RaceDef {
   readonly finishMin: number
 }
 
+const datasets = new Map<string, DemoDataset>()
+
+/** Memoized per date: generating ~2 years of activities is the expensive part of demo mode. */
 export const makeDemoDataset = (today: IsoDate, seed = 2027): DemoDataset => {
+  const key = `${today}:${seed}`
+  const cached = datasets.get(key)
+  if (cached) return cached
+  const dataset = generateDemoDataset(today, seed)
+  datasets.clear()
+  datasets.set(key, dataset)
+  return dataset
+}
+
+const generateDemoDataset = (today: IsoDate, seed: number): DemoDataset => {
   const rand = prng(seed)
   const noise = (scale: number) => (rand() - 0.5) * 2 * scale
   const thisMonday = mondayOf(today)

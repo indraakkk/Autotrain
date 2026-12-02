@@ -177,3 +177,43 @@ flow (discovery → DCR → sign-in → PKCE → token → MCP → refresh), and
 - No Garmin username/password (SSO) login: why: since March 2026 it requires evading Cloudflare bot protection and
   storing the password; trade-off: no workout push (Personal API is read-only); at scale: Garmin's official partner
   APIs with OAuth.
+
+
+---
+
+# Addendum — Cloudflare Workers target
+Verdict: Ship (Paid plan recommended)   |   Blockers: 0
+
+Scope:
+- `src/worker.ts`, `wrangler.jsonc`
+- `ProfileStore.kv`, `GarminTokenCache`
+- the `useRuntime` option in `src/http/server.ts`
+
+Verified under the real runtime (`wrangler dev`, workerd 2026-11-29, local KV):
+- the full OAuth flow, including replay and refresh-reuse rejection
+- all tools
+- `update_profile` round-trips through KV
+- bundle 2.1 MB, 424 KB gzipped
+
+Tests: 132 (`test/worker.test.ts` runs the Worker's `fetch` with a fake KV).
+
+## Findings
+- [V][Major] Sharing one Effect runtime across requests would let a request await I/O (and timers) started by
+  another. Workers forbid this and may cancel it when the first request ends. **Fixed:** a per-request runtime via
+  `useRuntime`. Only plain data is shared: the token `Ref` and the OAuth maps.
+- [E][Major] CPU budget: measured ~3.5 ms JSON parse + ~4 ms decode per 140 activities, plus ~1 ms per engine, so
+  `plan_week` takes ~10 ms and `project_race` ~20 ms. That exceeds the Free plan's 10 ms. **Owned:** the README
+  recommends the Paid plan and states which tools can fail on Free. **Deferred:** caching normalized activities in KV
+  would cut repeat parsing by about 10×.
+- [R][Minor] The cached handler captured the first request's bindings. **Fixed:** handlers are keyed by the `env`
+  object. On workerd that object is stable per isolate (checked: replay protection holds across requests).
+- [D][Minor] A missing `AUTOTRAIN_ACCESS_TOKEN` secret now gets a 500 that names the `wrangler secret put` fix, not a
+  crash. A missing KV binding makes `update_profile` report the binding to add.
+
+## Accepted
+- OAuth single-use and sign-in rate limits are per isolate, and Cloudflare may run several isolates. A replayed code
+  could succeed on another isolate within its 5-minute life. It would still need the PKCE verifier, which only the
+  client holds. The 256-bit owner secret and PKCE are the real protection. A Durable Object would make this exact if
+  ever needed.
+- KV is eventually consistent (global propagation up to about 60 s). For one athlete editing their own profile this
+  is invisible in practice.

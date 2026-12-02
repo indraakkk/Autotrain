@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "autotrain",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-15",
+  "compatibility_flags": ["nodejs_compat"],
+  // Athlete profile storage. Wrangler creates the namespace on the first deploy.
+  "kv_namespaces": [{ "binding": "AUTOTRAIN_KV" }],
+  "observability": { "enabled": true }
+  // Secrets (not here): wrangler secret put AUTOTRAIN_ACCESS_TOKEN / GARMIN_PERSONAL_API_KEY
+}

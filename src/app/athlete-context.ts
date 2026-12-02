@@ -15,14 +15,14 @@ import { type Athlete, type GarminTrainingPrefs, type GarminZoneConfig, resolveA
 import { type IsoDate, localDate } from "../domain/dates.ts"
 import type { AppError, GarminError } from "../domain/errors.ts"
 import { TrainingData } from "../garmin/training-data.ts"
-import { ProfileStore } from "./profile.ts"
+import { type LoadedProfile, ProfileStore } from "./profile.ts"
 
 export interface AthleteSnapshot {
   readonly athlete: Athlete
   readonly today: IsoDate
   readonly profilePath: string
   readonly profileFound: boolean
-  readonly profileSource: "file" | "env" | "none" | "built-in"
+  readonly profileSource: LoadedProfile["source"]
   readonly warnings: ReadonlyArray<string>
 }
 
