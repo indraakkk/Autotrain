@@ -1,0 +1,32 @@
+{
+  "goalRace": {
+    "name": "My Mountain 50K",
+    "date": "2027-06-05",
+    "distanceKm": 50,
+    "elevationGainM": 2800,
+    "goalTime": "11:30"
+  },
+  "pastRaces": [
+    {
+      "name": "My Mountain 50K (last edition)",
+      "date": "2026-06-06",
+      "distanceKm": 50,
+      "elevationGainM": 2800,
+      "finishTime": "12:52"
+    },
+    {
+      "name": "Hills 25K",
+      "date": "2026-09-20",
+      "distanceKm": 25,
+      "elevationGainM": 1200,
+      "finishTime": "4:35"
+    }
+  ],
+  "availability": {
+    "longRunDay": "SATURDAY",
+    "maxWeeklyHours": 11
+  },
+  "strength": {
+    "equipment": "dumbbells"
+  }
+}
